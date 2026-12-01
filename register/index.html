@@ -286,6 +286,18 @@ fieldset{border:0}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
 input[type=text],input[type=email],input[type=tel]{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--text);font:500 16px var(--body);padding:14px 16px;border-radius:12px}
 input::placeholder{color:var(--dim)}
+/* WhatsApp: seletor de DDI (select nativo transparente sobre a etiqueta bandeira + código) */
+.phone{display:flex;gap:8px}
+.phone input{flex:1;min-width:0}
+.ddi{position:relative;flex:0 0 auto;display:flex;align-items:center;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:0 34px 0 12px;transition:border-color .15s}
+.ddi::after{content:"";position:absolute;right:13px;top:50%;width:7px;height:7px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:translateY(-70%) rotate(45deg);pointer-events:none}
+.ddi:hover{border-color:#3A3A5C}
+.ddi:focus-within{border-color:var(--violet)}
+.ddi-show{display:flex;align-items:center;gap:8px;font:600 16px var(--body);white-space:nowrap;pointer-events:none}
+.ddi .flag{display:block;width:20px;height:15px;border-radius:2px;object-fit:cover}
+.ddi .flag[hidden]{display:none}
+.ddi select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px;border:0}
+.field.invalid .ddi{border-color:#F87171}
 input:focus{outline:none;border-color:var(--violet)}
 /* Dropdown estilizado (substitui o select nativo quando o JS roda) */
 .dd{position:relative}
@@ -717,8 +729,17 @@ footer nav{display:flex;flex-wrap:wrap;gap:18px}
           </div>
           <div class="field" data-req="whatsapp">
             <label for="f-whats">WhatsApp</label>
-            <input type="tel" id="f-whats" name="whatsapp" autocomplete="tel" data-ph-pt="+55 11 99999-9999" data-ph-en="+1 (650) 253-0000">
-            <p class="err"><span data-lang="pt">Informe o número com + e o código do país, ex.: +55 11 99999-9999.</span><span data-lang="en">Please enter the number with + and country code, e.g. +1 650 253 0000.</span></p>
+            <div class="phone">
+              <div class="ddi">
+                <span class="ddi-show" aria-hidden="true"><img class="flag" id="ddiFlag" src="https://cdn.jsdelivr.net/npm/flag-icons@7.2.3/flags/4x3/us.svg" width="20" height="15" alt=""><span id="ddiCode">+1</span></span>
+                <select id="f-ddi" aria-label="Código do país / Country code">
+                  <option value="US" selected>United States (+1)</option>
+                  <option value="BR">Brasil (+55)</option>
+                </select>
+              </div>
+              <input type="tel" id="f-whats" name="whatsapp" inputmode="numeric" autocomplete="tel-national" placeholder="(650) 253-0000">
+            </div>
+            <p class="err"><span data-lang="pt">Informe um número de WhatsApp válido para o país selecionado.</span><span data-lang="en">Please enter a valid WhatsApp number for the selected country.</span></p>
           </div>
         </div>
 
@@ -878,6 +899,7 @@ const YEAR = 2027, MONTH = 0, FIRST_DAY = 14, LAST_DAY = 26, MAX_DAYS = 3;
     renderDays();
     updateCounter();
     syncGrupo();
+    renderCountries(l);
     loadVideo(l);
   }
 
@@ -1105,12 +1127,18 @@ const YEAR = 2027, MONTH = 0, FIRST_DAY = 14, LAST_DAY = 26, MAX_DAYS = 3;
   /* Só dígitos, espaços, ( ) - . e um + inicial (libphonenumber aceitaria letras como "1-800-FLOWERS") */
   const PHONE_BAD = /[^\d\s()+.-]|(?!^)\+/;
   const phoneLib = () => !!window.libphonenumber && typeof window.libphonenumber.parsePhoneNumberFromString === "function";
+  /* País do DDI: o select não tem name (não vai ao backend), então é lido pelo id */
+  const ddiSel = document.getElementById("f-ddi");
   function normPhone(s){
-    /* Exige + e código do país; devolve E.164 */
+    /* Número nacional + país selecionado (ou número completo com +); devolve E.164, com o + */
     const v = s.trim();
-    if (!v.startsWith("+") || PHONE_BAD.test(v) || !phoneLib()) return null;
-    const p = window.libphonenumber.parsePhoneNumberFromString(v);
-    return p && p.isValid() ? p.number : null;
+    if (!v || PHONE_BAD.test(v) || !phoneLib()) return null;
+    const lib = window.libphonenumber, c = ddiSel.value;
+    const p = v.startsWith("+") ? lib.parsePhoneNumberFromString(v) : lib.parsePhoneNumberFromString(v, c);
+    if (!p || !p.isValid()) return null;
+    /* O número tem de pertencer ao país escolhido (DDI compartilhado, ex.: +1 EUA/Canadá, vale pelo código) */
+    if (p.country !== c && p.countryCallingCode !== lib.getCountryCallingCode(c)) return null;
+    return p.number;
   }
 
   const norm = {nome: normName, email: normEmail, whatsapp: normPhone};
@@ -1122,24 +1150,99 @@ const YEAR = 2027, MONTH = 0, FIRST_DAY = 14, LAST_DAY = 26, MAX_DAYS = 3;
       field(k).classList.toggle("invalid", !fn(inp.value));
     });
   });
-  /* Máscara a partir do DDI: com "+" no início, formata conforme o país (AsYouType); sem "+", só filtra */
+  /* ---------- Seletor de DDI ---------- */
+  const FLAG_URL = c => `https://cdn.jsdelivr.net/npm/flag-icons@7.2.3/flags/4x3/${c.toLowerCase()}.svg`;
+  const ddiFlag = document.getElementById("ddiFlag");
+  const ddiCode = document.getElementById("ddiCode");
+  /* Se a bandeira não carregar, só some: o campo funciona sem ela */
+  ddiFlag.addEventListener("error", () => { ddiFlag.hidden = true; });
+  const callingCode = c => phoneLib() ? window.libphonenumber.getCountryCallingCode(c) : ({US:"1", BR:"55"})[c];
+  function syncDdi(){
+    const c = ddiSel.value;
+    ddiCode.textContent = "+" + callingCode(c);
+    form.whatsapp.placeholder = ({US:"(650) 253-0000", BR:"(11) 99999-9999"})[c] || "";
+    /* Mostra de novo antes de trocar o src: se a nova bandeira carregar, ela volta a aparecer */
+    ddiFlag.hidden = false;
+    const url = FLAG_URL(c);
+    if (ddiFlag.getAttribute("src") !== url) ddiFlag.src = url;
+  }
+  /* Lista completa de países (a biblioteca carrega com defer, antes do DOMContentLoaded): EUA e Brasil no topo */
+  function renderCountries(l){
+    const lib = phoneLib() && window.libphonenumber.getCountries ? window.libphonenumber : null;
+    let names = null;
+    try { names = new Intl.DisplayNames([l === "en" ? "en" : "pt-BR"], {type:"region"}); } catch (e) {}
+    const name = c => { try { return (names && names.of(c)) || c; } catch (e) { return c; } };
+    const cur = ddiSel.value || "US";
+    const top = ["US", "BR"];
+    /* Sem a biblioteca, fica só EUA e Brasil (o envio já é bloqueado nesse caso) */
+    const rest = lib ? lib.getCountries().filter(c => !top.includes(c))
+      .sort((a, b) => name(a).localeCompare(name(b), l === "en" ? "en" : "pt-BR")) : [];
+    ddiSel.textContent = "";
+    [...top, ...rest].forEach(c => {
+      ddiSel.add(new Option(`${name(c)} (+${callingCode(c)})`, c));
+    });
+    ddiSel.value = cur;
+    syncDdi();
+  }
+  ddiSel.addEventListener("change", () => {
+    syncDdi();
+    clearErr("whatsapp");
+    formatPhone();
+    if (form.whatsapp.value.trim() && phoneLib()) field("whatsapp").classList.toggle("invalid", !normPhone(form.whatsapp.value));
+  });
+
+  /* Máscara do número nacional conforme o país selecionado (AsYouType).
+     Número colado com "+" (ou vindo do autocompletar): ajusta o país e deixa só o número nacional. */
+  /* O formato nacional só agrupa certo quando o número vem com o prefixo do país (0 no Paraguai, França etc.).
+     Sem ele (como se escreve depois do +DDI), usa o agrupamento internacional sem o "+DDI ";
+     se os grupos de dígitos forem os mesmos, mantém o estilo nacional, ex.: (650) 253-0000, (11) 99999-9999. */
+  let phoneMeta = null;
+  function maskNational(d, c){
+    const lib = window.libphonenumber;
+    const nat = new lib.AsYouType(c).input(d);
+    if (!lib.Metadata) return nat;
+    try {
+      phoneMeta = phoneMeta || new lib.Metadata();
+      phoneMeta.selectNumberingPlan(c);
+      const np = phoneMeta.numberingPlan.nationalPrefix();
+      if (np && d.startsWith(np)) return nat;
+      const pre = "+" + lib.getCountryCallingCode(c) + " ";
+      const intl = new lib.AsYouType().input(pre.trim() + d);
+      if (!intl.startsWith(pre)) return nat;
+      const rest = intl.slice(pre.length);
+      if (rest.replace(/\D/g, "") !== d) return nat;
+      const groups = s => (s.match(/\d+/g) || []).map(x => x.length).join();
+      return groups(nat) === groups(rest) ? nat : rest;
+    } catch (e) { return nat; }
+  }
   let prevPhone = "";
-  form.whatsapp.addEventListener("input", e => {
+  function formatPhone(e){
     const inp = form.whatsapp;
-    let raw = inp.value, caret = inp.selectionStart;
+    let raw = inp.value, caret = inp.selectionStart ?? raw.length;
     const digits = s => s.replace(/[^\d+]/g, "");
     /* Backspace sobre espaço/hífen/parêntese da máscara: apaga o dígito anterior */
-    if (e.inputType === "deleteContentBackward" && digits(raw) === digits(prevPhone)) {
+    if (e && e.inputType === "deleteContentBackward" && digits(raw) === digits(prevPhone)) {
       const i = raw.slice(0, caret).search(/\d[^\d]*$/);
       if (i >= 0) { raw = raw.slice(0, i) + raw.slice(i + 1); caret = i; }
     }
     const clean = s => s.replace(/[^\d\s()+.-]/g, "").replace(/(?!^)\+/g, "");
     let val = clean(raw);
     let keep = digits(clean(raw.slice(0, caret))).length;
-    if (val.startsWith("+") && phoneLib() && window.libphonenumber.AsYouType) {
-      val = new window.libphonenumber.AsYouType().input(digits(val));
+    const lib = window.libphonenumber;
+    if (val.startsWith("+") && phoneLib()) {
+      const p = lib.parsePhoneNumberFromString(val);
+      if (p && p.country && p.isValid()) {
+        /* Número completo reconhecido: passa o país para o seletor e fica só o nacional */
+        if (ddiSel.value !== p.country && [...ddiSel.options].some(o => o.value === p.country)) { ddiSel.value = p.country; syncDdi(); }
+        if (p.country === ddiSel.value || p.countryCallingCode === callingCode(ddiSel.value)) {
+          val = maskNational(p.nationalNumber, ddiSel.value);
+          keep = val.length;
+        }
+      }
+    } else if (phoneLib() && lib.AsYouType) {
+      val = maskNational(digits(val), ddiSel.value);
       let pos = 0;
-      for (let n = 0; pos < val.length && n < keep; pos++) if (/[\d+]/.test(val[pos])) n++;
+      for (let n = 0; pos < val.length && n < keep; pos++) if (/\d/.test(val[pos])) n++;
       keep = pos;
     } else {
       keep = clean(raw.slice(0, caret)).length;
@@ -1147,8 +1250,9 @@ const YEAR = 2027, MONTH = 0, FIRST_DAY = 14, LAST_DAY = 26, MAX_DAYS = 3;
     prevPhone = val;
     if (val === inp.value) return;
     inp.value = val;
-    inp.setSelectionRange(keep, keep);
-  });
+    if (document.activeElement === inp) inp.setSelectionRange(keep, keep);
+  }
+  form.whatsapp.addEventListener("input", formatPhone);
   form.querySelectorAll('input[name="periodo"]').forEach(i => i.addEventListener("change", () => clearErr("periodo")));
   form.grupo.addEventListener("change", () => clearErr("grupo"));
 
@@ -1313,6 +1417,9 @@ const YEAR = 2027, MONTH = 0, FIRST_DAY = 14, LAST_DAY = 26, MAX_DAYS = 3;
   /* ---------- Início ---------- */
   const initial = params.get("lang") === "en" ? "en" : "pt";
   setLang(initial);
+  /* A libphonenumber (defer) roda antes do DOMContentLoaded: aí a lista completa de países fica disponível */
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => renderCountries(html.dataset.l));
+  else renderCountries(html.dataset.l);
 })();
 </script>
 </body>
