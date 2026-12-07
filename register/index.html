@@ -789,7 +789,8 @@ footer nav{display:flex;flex-wrap:wrap;gap:18px}
       <div class="thanks" role="status" aria-live="polite">
         <div class="ok">✓</div>
         <h3><span data-lang="pt">Pré-inscrição enviada!</span><span data-lang="en">Pre-registration sent!</span></h3>
-        <p><span data-lang="pt">Obrigado pelo interesse. Nosso time vai entrar em contato pelo WhatsApp ou e-mail para explicar como vai funcionar e confirmar a sua turma.</span><span data-lang="en">Thank you for your interest. Our team will reach out on WhatsApp or email to explain how it works and confirm your group.</span></p>
+        <p><span data-lang="pt">Obrigado pelo interesse. Para garantir sua vaga, conclua o pagamento abaixo. Nosso time vai entrar em contato pelo WhatsApp ou e-mail para confirmar a sua turma.</span><span data-lang="en">Thank you for your interest. To secure your spot, complete the payment below. Our team will reach out on WhatsApp or email to confirm your group.</span></p>
+        <a class="btn btn-primary submit" id="payBtn" href="https://buy.stripe.com/9B628q0Arf7Q3hgaJU0kE00" style="margin-top:24px"><span data-lang="pt">Ir para o pagamento</span><span data-lang="en">Go to payment</span></a>
       </div>
     </div>
   </div>
@@ -864,6 +865,11 @@ footer nav{display:flex;flex-wrap:wrap;gap:18px}
    Se estiver vazio, a página mostra a mensagem
    de obrigado e registra os dados no console. */
 const FORM_ENDPOINT = "https://us-central1-manycontent-v2-prod.cloudfunctions.net/literacy-requests/register";
+
+/* Link de pagamento do Stripe, aberto após a pré-inscrição.
+   O Stripe só aceita pré-preencher o e-mail pela URL (prefilled_email);
+   nome e telefone não têm parâmetro em links de pagamento. */
+const STRIPE_LINK = "https://buy.stripe.com/9B628q0Arf7Q3hgaJU0kE00";
 
 /* Vídeo vertical da primeira dobra (9:16), um por idioma, em /assets/video/.
    src: vídeo completo (720x1280, H.264, ~18 MB), baixado só quando a pessoa clica.
@@ -1404,6 +1410,10 @@ const YEAR = 2027, MONTH = 0, FIRST_DAY = 14, LAST_DAY = 26, MAX_DAYS = 3;
       } else {
         console.log("[pré-inscrição] FORM_ENDPOINT vazio. Dados:", data);
       }
+      const pay = new URL(STRIPE_LINK);
+      pay.searchParams.set("prefilled_email", data.email);
+      pay.searchParams.set("locale", data.idioma_pagina === "en" ? "en" : "pt-BR");
+      document.getElementById("payBtn").href = pay.toString();
       document.getElementById("formCard").classList.add("done");
       document.getElementById("formCard").scrollIntoView({behavior:"smooth", block:"center"});
     } catch(err){
